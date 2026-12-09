@@ -1,0 +1,83 @@
+==================================================================================
+ROLLING WINDOW: 2 previous games
+==================================================================================
+Training games: 3129 | Meta-training games: 1133 | Testing games: 957
+                                      Model Accuracy
+         Always predict home win (baseline)   55.38%
+                                 kNN (k=45)   60.29%
+              Decision Tree (Gini, depth=5)   57.89%
+Random Forest (Entropy, 100 trees, depth=5)   59.67%
+                 Perceptron (max_iter=1000)   48.69%
+                             SVM (RBF, C=1)   60.08%
+           Neural Network (32 hidden units)   59.56%
+    Stacking Ensemble (Logistic Regression)   61.65%
+
+==================================================================================
+ROLLING WINDOW: 4 previous games
+==================================================================================
+Training games: 2657 | Meta-training games: 971 | Testing games: 830
+                                      Model Accuracy
+         Always predict home win (baseline)   55.18%
+                                 kNN (k=45)   63.73%
+              Decision Tree (Gini, depth=5)   62.41%
+Random Forest (Entropy, 100 trees, depth=5)   61.45%
+                 Perceptron (max_iter=1000)   39.16%
+                             SVM (RBF, C=1)   61.69%
+           Neural Network (32 hidden units)   62.05%
+    Stacking Ensemble (Logistic Regression)   61.57%
+
+==================================================================================
+ROLLING WINDOW: 6 previous games
+==================================================================================
+Training games: 2190 | Meta-training games: 799 | Testing games: 692
+                                      Model Accuracy
+         Always predict home win (baseline)   55.78%
+                                 kNN (k=45)   64.31%
+              Decision Tree (Gini, depth=5)   61.27%
+Random Forest (Entropy, 100 trees, depth=5)   65.61%
+                 Perceptron (max_iter=1000)   59.25%
+                             SVM (RBF, C=1)   66.91%
+           Neural Network (32 hidden units)   64.88%
+    Stacking Ensemble (Logistic Regression)   65.32%
+
+==================================================================================
+ROLLING WINDOW: 8 previous games
+==================================================================================
+Training games: 1759 | Meta-training games: 637 | Testing games: 558
+                                      Model Accuracy
+         Always predict home win (baseline)   55.02%
+                                 kNN (k=45)   67.20%
+              Decision Tree (Gini, depth=5)   63.44%
+Random Forest (Entropy, 100 trees, depth=5)   65.05%
+                 Perceptron (max_iter=1000)   63.62%
+                             SVM (RBF, C=1)   65.41%
+           Neural Network (32 hidden units)   64.34%
+    Stacking Ensemble (Logistic Regression)   66.49%
+
+==================================================================================
+ROLLING WINDOW: 10 previous games
+==================================================================================
+Training games: 1339 | Meta-training games: 489 | Testing games: 433
+                                      Model Accuracy
+         Always predict home win (baseline)   54.97%
+                                 kNN (k=45)   66.97%
+              Decision Tree (Gini, depth=5)   62.12%
+Random Forest (Entropy, 100 trees, depth=5)   64.43%
+                 Perceptron (max_iter=1000)   64.67%
+                             SVM (RBF, C=1)   64.20%
+           Neural Network (32 hidden units)   62.36%
+    Stacking Ensemble (Logistic Regression)   65.82%
+
+==================================================================================
+ROLLING WINDOW: 12 previous games
+==================================================================================
+Training games: 896 | Meta-training games: 334 | Testing games: 313
+                                      Model Accuracy
+         Always predict home win (baseline)   55.91%
+                                 kNN (k=45)   65.81%
+              Decision Tree (Gini, depth=5)   59.42%
+Random Forest (Entropy, 100 trees, depth=5)   64.22%
+                 Perceptron (max_iter=1000)   41.21%
+                             SVM (RBF, C=1)   64.86%
+           Neural Network (32 hidden units)   61.66%
+    Stacking Ensemble (Logistic Regression)   64.86%
