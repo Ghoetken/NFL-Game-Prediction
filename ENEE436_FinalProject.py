@@ -21,7 +21,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
-WINDOW_SIZES = [2, 4, 6, 8, 10, 12]
+WINDOW_SIZES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 NUM_SELECTED_FEATURES = 11
 
 CANDIDATE_FEATURES = [
@@ -234,7 +234,7 @@ def evaluate_window(data, difference_features, feature_stats_only=False):
 
     # Feature-statistics mode stops here: no classifiers or stacking model are fit.
     if feature_stats_only:
-        return None, feature_report
+        return None, feature_report, None
 
     # Use the training-fitted feature selector and scaler for every split.
     X_train = selector.transform(X_train)
@@ -291,7 +291,8 @@ def evaluate_window(data, difference_features, feature_stats_only=False):
         "Selected settings": "Logistic regression",
         "Accuracy": accuracy_score(y_test, stacking.predict(X_stack_test)),
     })
-    return pd.DataFrame(rows), feature_report
+    weight_report = pd.DataFrame({"Base model": model_names, "Weight": stacking.coef_[0]})
+    return pd.DataFrame(rows), feature_report, weight_report
 
 
 def save_feature_plot(feature_report, window_size, plot_dir):
@@ -327,6 +328,23 @@ def save_plots(results, feature_report, window_size, plot_dir):
     return accuracy_path, feature_path
 
 
+def save_stack_weights_plot(weight_report, window_size, plot_dir):
+    """Save the logistic-regression coefficients for the stacking ensemble."""
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    output_path = plot_dir / f"stacking_weights_window_{window_size}.png"
+    plot_data = weight_report.sort_values("Weight")
+    colors = ["#3977a8" if weight >= 0 else "#c45a4a" for weight in plot_data["Weight"]]
+    fig, ax = plt.subplots(figsize=(9, 5))
+    ax.barh(plot_data["Base model"], plot_data["Weight"], color=colors)
+    ax.axvline(0, color="black", linewidth=0.8)
+    ax.set_xlabel("Logistic-regression coefficient (standardized model score)")
+    ax.set_title(f"Stacking ensemble weights, {window_size}-game window")
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=160)
+    plt.close(fig)
+    return output_path
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Compare NFL game prediction models across recent-game rolling windows."
@@ -348,10 +366,16 @@ def parse_args(argv=None):
         help="Print every candidate feature's training-set F-statistic and skip model training.",
     )
     parser.add_argument(
+        "--stack-weights", action="store_true",
+        help="Save the stacking ensemble's logistic-regression weights as a diagram.",
+    )
+    parser.add_argument(
         "--plot-dir", type=Path, default=None,
         help="Where to save diagrams when --plots is used. Default: plots beside this script.",
     )
     args = parser.parse_args(argv)
+    if args.feature_stats and args.stack_weights:
+        parser.error("--stack-weights requires model training and cannot be combined with --feature-stats.")
     if args.window is None or args.window == ["all"]:
         args.windows = WINDOW_SIZES.copy()
     elif "all" in args.window:
@@ -384,7 +408,7 @@ def main(argv=None):
         print("=" * 82)
         try:
             data, differences = prepare_window_dataset(games, team_data, window_size)
-            results, feature_report = evaluate_window(
+            results, feature_report, weight_report = evaluate_window(
                 data, differences, feature_stats_only=args.feature_stats
             )
         except ValueError as error:
@@ -410,6 +434,9 @@ def main(argv=None):
             print("Saved diagrams:")
             for path in paths:
                 print(f"  {path}")
+        if args.stack_weights:
+            path = save_stack_weights_plot(weight_report, window_size, plot_dir)
+            print(f"Saved stacking-weight diagram: {path}")
 
     return 0
 
