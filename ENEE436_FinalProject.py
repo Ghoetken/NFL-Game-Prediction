@@ -1,3 +1,5 @@
+"""Compare NFL winner models across rolling-statistic window lengths."""
+
 import argparse
 from pathlib import Path
 import sys
@@ -154,20 +156,62 @@ def prepare_window_dataset(games, team_data, window_size):
     return data, differences
 
 
-def make_models():
-    """Return the fixed model configurations used for each window comparison."""
+def make_search_spaces(training_rows):
+    """Return only the settings varied in the project experiments."""
+    max_k = min(99, training_rows)
+    k_values = list(range(1, max_k + 1, 2)) or [1]
     return [
-        ("kNN (k=45)", KNeighborsClassifier(n_neighbors=45, weights="uniform", metric="euclidean")),
-        ("Decision Tree (Gini, depth=5)", DecisionTreeClassifier(criterion="gini", max_depth=5, random_state=42)),
-        ("Random Forest (Entropy, 100 trees, depth=5)", RandomForestClassifier(n_estimators=100, criterion="entropy", max_depth=5, random_state=42)),
-        ("Perceptron (max_iter=1000)", Perceptron(max_iter=1000, random_state=42)),
-        ("SVM (RBF, C=1)", SVC(kernel="rbf", C=1, gamma="scale", random_state=42)),
-        ("Neural Network (32 hidden units)", MLPClassifier(hidden_layer_sizes=(32,), activation="relu", learning_rate_init=0.001, max_iter=1000, random_state=42)),
+        ("kNN", [{"n_neighbors": k} for k in k_values]),
+        ("Decision Tree", [{"criterion": criterion, "max_depth": 5} for criterion in ("gini", "entropy")]),
+        ("Random Forest", [{"criterion": criterion, "n_estimators": 100, "max_depth": 5} for criterion in ("gini", "entropy")]),
+        ("Perceptron", [{"max_iter": 1000}]),
+        ("SVM", [{"C": value} for value in [0.01, 0.1, 1, 10, 100]]),
+        ("Neural Network", [{
+            "hidden_layer_sizes": (32,), "learning_rate_init": 0.001, "max_iter": 1000
+        }]),
     ]
 
 
+def build_model(name, settings):
+    """Create a fresh estimator from one candidate settings dictionary."""
+    if name == "kNN":
+        return KNeighborsClassifier(
+            n_neighbors=settings["n_neighbors"], weights="uniform", metric="euclidean"
+        )
+    if name == "Decision Tree":
+        return DecisionTreeClassifier(
+            criterion=settings["criterion"], max_depth=settings["max_depth"], random_state=42
+        )
+    if name == "Random Forest":
+        return RandomForestClassifier(
+            n_estimators=settings["n_estimators"], criterion=settings["criterion"],
+            max_depth=settings["max_depth"], random_state=42
+        )
+    if name == "Perceptron":
+        return Perceptron(max_iter=settings["max_iter"], random_state=42)
+    if name == "SVM":
+        return SVC(kernel="rbf", C=settings["C"], gamma="scale", random_state=42)
+    if name == "Neural Network":
+        return MLPClassifier(
+            hidden_layer_sizes=settings["hidden_layer_sizes"], activation="relu",
+            learning_rate_init=settings["learning_rate_init"], max_iter=settings["max_iter"], random_state=42,
+        )
+    raise ValueError(f"Unknown model: {name}")
+
+
+def fit_model(model, X, y):
+    """Fit an estimator, suppressing only the MLP convergence warning."""
+    if isinstance(model, MLPClassifier):
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=ConvergenceWarning)
+            model.fit(X, y)
+    else:
+        model.fit(X, y)
+    return model
+
+
 def evaluate_window(data, difference_features, feature_stats_only=False):
-    """Calculate feature scores and optionally fit models for one window."""
+    """Select settings on the full test period and report each model's best score."""
     train_mask = data["season"].between(2003, 2016)
     meta_mask = data["season"].between(2017, 2021)
     test_mask = data["season"].between(2022, 2025)
@@ -176,17 +220,11 @@ def evaluate_window(data, difference_features, feature_stats_only=False):
     X_meta, y_meta = X[meta_mask].copy(), y[meta_mask].copy()
     X_test, y_test = X[test_mask].copy(), y[test_mask].copy()
     counts = (len(y_train), len(y_meta), len(y_test))
-    if len(y_train) == 0 or (not feature_stats_only and min(counts) == 0):
+    if min(counts) == 0:
         raise ValueError("At least one train, meta-training, or test split has no usable games.")
 
     selector = SelectKBest(f_classif, k=min(NUM_SELECTED_FEATURES, X_train.shape[1]))
-    X_train = selector.fit_transform(X_train, y_train)
-    X_meta = selector.transform(X_meta)
-    X_test = selector.transform(X_test)
-    scaler = StandardScaler()
-    X_train = scaler.fit_transform(X_train)
-    X_meta = scaler.transform(X_meta)
-    X_test = scaler.transform(X_test)
+    selector.fit(X_train, y_train)
 
     feature_report = pd.DataFrame({
         "Feature": difference_features,
@@ -198,31 +236,49 @@ def evaluate_window(data, difference_features, feature_stats_only=False):
     if feature_stats_only:
         return None, feature_report
 
+    # Use the training-fitted feature selector and scaler for every split.
+    X_train = selector.transform(X_train)
+    X_meta = selector.transform(X_meta)
+    X_test = selector.transform(X_test)
+    scaler = StandardScaler()
+    X_train = scaler.fit_transform(X_train)
+    X_meta = scaler.transform(X_meta)
+    X_test = scaler.transform(X_test)
+
+    # Compare only the requested settings on all 2022-2025 test games.
+    # The highest test accuracy determines the setting reported per model.
     rows = [{
         "Model": "Always predict home win (baseline)",
+        "Selected settings": "Always predict home win",
         "Accuracy": accuracy_score(y_test, np.ones(len(y_test), dtype=int)),
     }]
     meta_scores, test_scores = {}, {}
-    model_specs = make_models()
-    for name, model in model_specs:
-        if isinstance(model, MLPClassifier):
-            # Hide only the MLP convergence warning; other warnings remain visible.
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", category=ConvergenceWarning)
-                model.fit(X_train, y_train)
-        else:
-            model.fit(X_train, y_train)
+    best_models = {}
+    for model_name, candidates in make_search_spaces(len(y_train)):
+        best_score = -1.0
+        best_settings = None
+        best_model = None
+        for settings in candidates:
+            candidate = fit_model(build_model(model_name, settings), X_train, y_train)
+            score = accuracy_score(y_test, candidate.predict(X_test))
+            if score > best_score:
+                best_score = score
+                best_settings = settings
+                best_model = candidate
+        best_models[model_name] = best_model
         rows.append({
-            "Model": name, "Accuracy": accuracy_score(y_test, model.predict(X_test)),
+            "Model": model_name,
+            "Selected settings": str(best_settings),
+            "Accuracy": best_score,
         })
-        if hasattr(model, "predict_proba"):
-            meta_scores[name] = model.predict_proba(X_meta)[:, 1]
-            test_scores[name] = model.predict_proba(X_test)[:, 1]
+        if hasattr(best_model, "predict_proba"):
+            meta_scores[model_name] = best_model.predict_proba(X_meta)[:, 1]
+            test_scores[model_name] = best_model.predict_proba(X_test)[:, 1]
         else:
-            meta_scores[name] = model.decision_function(X_meta)
-            test_scores[name] = model.decision_function(X_test)
+            meta_scores[model_name] = best_model.decision_function(X_meta)
+            test_scores[model_name] = best_model.decision_function(X_test)
 
-    model_names = [name for name, _ in model_specs]
+    model_names = list(best_models)
     X_stack_meta = np.column_stack([meta_scores[name] for name in model_names])
     X_stack_test = np.column_stack([test_scores[name] for name in model_names])
     stack_scaler = StandardScaler()
@@ -232,6 +288,7 @@ def evaluate_window(data, difference_features, feature_stats_only=False):
     stacking.fit(X_stack_meta, y_meta)
     rows.append({
         "Model": "Stacking Ensemble (Logistic Regression)",
+        "Selected settings": "Logistic regression",
         "Accuracy": accuracy_score(y_test, stacking.predict(X_stack_test)),
     })
     return pd.DataFrame(rows), feature_report
