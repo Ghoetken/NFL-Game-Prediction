@@ -1,5 +1,3 @@
-"""Compare NFL winner models across rolling-statistic window lengths."""
-
 import argparse
 from pathlib import Path
 import sys
@@ -168,8 +166,8 @@ def make_models():
     ]
 
 
-def evaluate_window(data, difference_features):
-    """Fit and score the individual models and stacking ensemble for one window."""
+def evaluate_window(data, difference_features, feature_stats_only=False):
+    """Calculate feature scores and optionally fit models for one window."""
     train_mask = data["season"].between(2003, 2016)
     meta_mask = data["season"].between(2017, 2021)
     test_mask = data["season"].between(2022, 2025)
@@ -178,7 +176,7 @@ def evaluate_window(data, difference_features):
     X_meta, y_meta = X[meta_mask].copy(), y[meta_mask].copy()
     X_test, y_test = X[test_mask].copy(), y[test_mask].copy()
     counts = (len(y_train), len(y_meta), len(y_test))
-    if min(counts) == 0:
+    if len(y_train) == 0 or (not feature_stats_only and min(counts) == 0):
         raise ValueError("At least one train, meta-training, or test split has no usable games.")
 
     selector = SelectKBest(f_classif, k=min(NUM_SELECTED_FEATURES, X_train.shape[1]))
@@ -195,6 +193,10 @@ def evaluate_window(data, difference_features):
         "F-statistic": selector.scores_,
         "Selected": selector.get_support(),
     }).sort_values("F-statistic", ascending=False)
+
+    # Feature-statistics mode stops here: no classifiers or stacking model are fit.
+    if feature_stats_only:
+        return None, feature_report
 
     rows = [{
         "Model": "Always predict home win (baseline)",
@@ -235,6 +237,22 @@ def evaluate_window(data, difference_features):
     return pd.DataFrame(rows), feature_report
 
 
+def save_feature_plot(feature_report, window_size, plot_dir):
+    """Save a feature-ranking diagram."""
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    feature_path = plot_dir / f"feature_f_scores_window_{window_size}.png"
+    top_features = feature_report.head(15).sort_values("F-statistic")
+    colors = ["#2b7a4b" if selected else "#9aa4ad" for selected in top_features["Selected"]]
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ax.barh(top_features["Feature"], top_features["F-statistic"], color=colors)
+    ax.set_xlabel("Training-set F-statistic")
+    ax.set_title(f"Top feature scores, {window_size}-game window")
+    fig.tight_layout()
+    fig.savefig(feature_path, dpi=160)
+    plt.close(fig)
+    return feature_path
+
+
 def save_plots(results, feature_report, window_size, plot_dir):
     """Save optional model-accuracy and feature-ranking diagrams."""
     plot_dir.mkdir(parents=True, exist_ok=True)
@@ -248,17 +266,7 @@ def save_plots(results, feature_report, window_size, plot_dir):
     fig.tight_layout()
     fig.savefig(accuracy_path, dpi=160)
     plt.close(fig)
-
-    feature_path = plot_dir / f"feature_f_scores_window_{window_size}.png"
-    top_features = feature_report.head(15).sort_values("F-statistic")
-    colors = ["#2b7a4b" if selected else "#9aa4ad" for selected in top_features["Selected"]]
-    fig, ax = plt.subplots(figsize=(10, 6))
-    ax.barh(top_features["Feature"], top_features["F-statistic"], color=colors)
-    ax.set_xlabel("Training-set F-statistic")
-    ax.set_title(f"Top feature scores, {window_size}-game window")
-    fig.tight_layout()
-    fig.savefig(feature_path, dpi=160)
-    plt.close(fig)
+    feature_path = save_feature_plot(feature_report, window_size, plot_dir)
     return accuracy_path, feature_path
 
 
@@ -277,6 +285,10 @@ def parse_args(argv=None):
     parser.add_argument(
         "--plots", action="store_true",
         help="Save accuracy and feature-selection diagrams for each selected window.",
+    )
+    parser.add_argument(
+        "--feature-stats", action="store_true",
+        help="Print every candidate feature's training-set F-statistic and skip model training.",
     )
     parser.add_argument(
         "--plot-dir", type=Path, default=None,
@@ -315,7 +327,9 @@ def main(argv=None):
         print("=" * 82)
         try:
             data, differences = prepare_window_dataset(games, team_data, window_size)
-            results, feature_report = evaluate_window(data, differences)
+            results, feature_report = evaluate_window(
+                data, differences, feature_stats_only=args.feature_stats
+            )
         except ValueError as error:
             print(f"Could not run this window: {error}", file=sys.stderr)
             continue
@@ -324,10 +338,17 @@ def main(argv=None):
         n_meta = int(data["season"].between(2017, 2021).sum())
         n_test = int(data["season"].between(2022, 2025).sum())
         print(f"Training games: {n_train} | Meta-training games: {n_meta} | Testing games: {n_test}")
-        printable = results.copy()
-        printable["Accuracy"] = printable["Accuracy"].map(lambda value: f"{value:.2%}")
-        print(printable.to_string(index=False))
-        if args.plots:
+        if args.feature_stats:
+            print("Candidate features ranked by training-set F-statistic (highest first):")
+            print(feature_report.to_string(index=False, formatters={"F-statistic": lambda value: f"{value:.4f}"}))
+        else:
+            printable = results.copy()
+            printable["Accuracy"] = printable["Accuracy"].map(lambda value: f"{value:.2%}")
+            print(printable.to_string(index=False))
+        if args.plots and args.feature_stats:
+            path = save_feature_plot(feature_report, window_size, plot_dir)
+            print(f"Saved feature diagram: {path}")
+        elif args.plots:
             paths = save_plots(results, feature_report, window_size, plot_dir)
             print("Saved diagrams:")
             for path in paths:
